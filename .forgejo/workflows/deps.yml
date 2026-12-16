@@ -72,7 +72,10 @@ jobs:
           python3 .forgejo/scripts/release_assets.py ensure "$TAG" "Dependency bundles, deps tree ${TAG#deps-}" --prerelease --target "$GITHUB_SHA"
           python3 .forgejo/scripts/release_assets.py upload "$TAG" "$BUNDLE" "$BUNDLE.sha256"
           # build.yml downloads from the package registry (a job's token cannot use release downloads).
-          python3 .forgejo/scripts/release_assets.py pkg-upload orcaslicer-deps "${TAG#deps-}" "$BUNDLE" "$BUNDLE.sha256"
+          # A job's token may read packages but not add to them (HTTP 401): then copy the two files from
+          # the release to the package once with a personal token (release_assets.py pkg-upload).
+          python3 .forgejo/scripts/release_assets.py pkg-upload orcaslicer-deps "${TAG#deps-}" "$BUNDLE" "$BUNDLE.sha256" ||
+            echo "::warning::$BUNDLE is in the release but not in package orcaslicer-deps/${TAG#deps-}: copy it there before build.yml runs."
 
   macos-x86_64:
     if: inputs.platform == 'macos-x86_64'
@@ -128,5 +131,8 @@ jobs:
           python3 .forgejo/scripts/release_assets.py ensure "$TAG" "Dependency bundles, deps tree ${TAG#deps-}" --prerelease --target "$GITHUB_SHA"
           python3 .forgejo/scripts/release_assets.py upload "$TAG" "$BUNDLE" "$BUNDLE.sha256"
           # build.yml downloads from the package registry (a job's token cannot use release downloads).
-          python3 .forgejo/scripts/release_assets.py pkg-upload orcaslicer-deps "${TAG#deps-}" "$BUNDLE" "$BUNDLE.sha256"
+          # A job's token may read packages but not add to them (HTTP 401): then copy the two files from
+          # the release to the package once with a personal token (release_assets.py pkg-upload).
+          python3 .forgejo/scripts/release_assets.py pkg-upload orcaslicer-deps "${TAG#deps-}" "$BUNDLE" "$BUNDLE.sha256" ||
+            echo "::warning::$BUNDLE is in the release but not in package orcaslicer-deps/${TAG#deps-}: copy it there before build.yml runs."
           rm -rf deps/build/x86_64 "$BUNDLE"
