@@ -1,8 +1,9 @@
 name: Build and release
 
 # Builds OrcaSlicer with the Flashforge 5M Pro changes for Linux x86_64 (AppImage), macOS x86_64
-# (DMG) and Windows x64 (installer + portable zip) from the prebuilt dependency bundles of the
-# pre-release "deps-<tree>" (made by deps.yml; this workflow never compiles dependencies).
+# (DMG) and Windows x64 (installer + portable zip) from the prebuilt dependency bundles in the
+# generic package orcaslicer-deps/<deps tree> (made by deps.yml, also kept in the pre-release
+# "deps-<tree>"; this workflow never compiles dependencies).
 # A tag v*-ff5m* publishes whatever built as a pre-release; a manual run only keeps artifacts.
 #
 # Forgejo reads .forgejo/workflows and then ignores .github/workflows (upstream's CI).
@@ -33,13 +34,13 @@ jobs:
           tree=$(git rev-parse --short=12 HEAD:deps)
           ver=$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")/\1/p' version.inc)
           if [ "$GITHUB_REF_TYPE" = tag ]; then label=$GITHUB_REF_NAME; else label="v$ver-$(git rev-parse --short HEAD)"; fi
-          echo "DEPS_TAG=deps-$tree" >> "$GITHUB_ENV"
+          echo "TREE=$tree" >> "$GITHUB_ENV"
           echo "BUNDLE=OrcaSlicer_deps_linux-x86_64_$tree.tar.gz" >> "$GITHUB_ENV"
           echo "OUT=OrcaSlicer-ff5m_Linux_x86_64_$label.AppImage" >> "$GITHUB_ENV"
 
       - name: Dependencies (prebuilt bundle)
         run: |
-          python3 .forgejo/scripts/release_assets.py fetch "$DEPS_TAG" "$BUNDLE" "$RUNNER_TEMP/$BUNDLE"
+          python3 .forgejo/scripts/release_assets.py pkg-fetch orcaslicer-deps "$TREE" "$BUNDLE" "$RUNNER_TEMP/$BUNDLE"
           mkdir -p deps/build
           tar -C deps/build -xzf "$RUNNER_TEMP/$BUNDLE"
           rm "$RUNNER_TEMP/$BUNDLE"
@@ -82,13 +83,13 @@ jobs:
           tree=$(git rev-parse --short=12 HEAD:deps)
           ver=$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")/\1/p' version.inc)
           if [ "$GITHUB_REF_TYPE" = tag ]; then label=$GITHUB_REF_NAME; else label="v$ver-$(git rev-parse --short HEAD)"; fi
-          echo "DEPS_TAG=deps-$tree" >> "$GITHUB_ENV"
+          echo "TREE=$tree" >> "$GITHUB_ENV"
           echo "BUNDLE=OrcaSlicer_deps_macos-x86_64_$tree.tar.gz" >> "$GITHUB_ENV"
           echo "OUT=OrcaSlicer-ff5m_macOS_x86_64_$label.dmg" >> "$GITHUB_ENV"
 
       - name: Dependencies (prebuilt bundle)
         run: |
-          python3 .forgejo/scripts/release_assets.py fetch "$DEPS_TAG" "$BUNDLE" "$RUNNER_TEMP/$BUNDLE"
+          python3 .forgejo/scripts/release_assets.py pkg-fetch orcaslicer-deps "$TREE" "$BUNDLE" "$RUNNER_TEMP/$BUNDLE"
           mkdir -p deps/build
           tar -C deps/build -xzf "$RUNNER_TEMP/$BUNDLE"
           rm "$RUNNER_TEMP/$BUNDLE"
@@ -150,15 +151,15 @@ jobs:
           $tree = (git rev-parse --short=12 HEAD:deps).Trim()
           $ver = [regex]::Match((Get-Content version.inc -Raw), 'set\(SoftFever_VERSION "(.*?)"\)').Groups[1].Value
           $label = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$ver-$((git rev-parse --short HEAD).Trim())" }
-          "DEPS_TAG=deps-$tree" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
+          "TREE=$tree" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
           "BUNDLE=OrcaSlicer_deps_windows-x64-msvc_$tree.zip" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
           "LABEL=$label" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
 
       - name: Dependencies (prebuilt bundle)
         run: |
-          $url = "${{ github.server_url }}/$env:REPO/releases/download/$env:DEPS_TAG/$env:BUNDLE"
           $zip = Join-Path $env:RUNNER_TEMP $env:BUNDLE
-          Invoke-WebRequest -Uri $url -OutFile $zip -Headers @{ Authorization = "token $env:RELEASE_TOKEN" }
+          python .forgejo/scripts/release_assets.py pkg-fetch orcaslicer-deps $env:TREE $env:BUNDLE $zip
+          if ($LASTEXITCODE -ne 0) { throw "Could not fetch $env:BUNDLE" }
           $deps = Join-Path $env:RUNNER_TEMP 'orca-deps'
           New-Item -ItemType Directory -Force $deps | Out-Null
           & 'C:/Program Files/7-Zip/7z.exe' x -y "-o$deps" $zip | Out-Null

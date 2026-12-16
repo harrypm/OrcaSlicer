@@ -71,6 +71,8 @@ jobs:
           cat "$BUNDLE.sha256"
           python3 .forgejo/scripts/release_assets.py ensure "$TAG" "Dependency bundles, deps tree ${TAG#deps-}" --prerelease --target "$GITHUB_SHA"
           python3 .forgejo/scripts/release_assets.py upload "$TAG" "$BUNDLE" "$BUNDLE.sha256"
+          # build.yml downloads from the package registry (a job's token cannot use release downloads).
+          python3 .forgejo/scripts/release_assets.py pkg-upload orcaslicer-deps "${TAG#deps-}" "$BUNDLE" "$BUNDLE.sha256"
 
   macos-x86_64:
     if: inputs.platform == 'macos-x86_64'
@@ -119,4 +121,6 @@ jobs:
           cat "$BUNDLE.sha256"
           python3 .forgejo/scripts/release_assets.py ensure "$TAG" "Dependency bundles, deps tree ${TAG#deps-}" --prerelease --target "$GITHUB_SHA"
           python3 .forgejo/scripts/release_assets.py upload "$TAG" "$BUNDLE" "$BUNDLE.sha256"
+          # build.yml downloads from the package registry (a job's token cannot use release downloads).
+          python3 .forgejo/scripts/release_assets.py pkg-upload orcaslicer-deps "${TAG#deps-}" "$BUNDLE" "$BUNDLE.sha256"
           rm -rf deps/build/x86_64 "$BUNDLE"
