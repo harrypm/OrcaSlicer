@@ -13,6 +13,16 @@ on:
     tags:
       - 'v*-ff5m*'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Platforms to build (a manual run keeps artifacts and publishes nothing)
+        type: choice
+        options:
+          - all
+          - linux-x86_64
+          - macos-x86_64
+          - windows-x64
+        default: all
 
 env:
   RELEASE_API: ${{ github.server_url }}/api/v1
@@ -21,6 +31,7 @@ env:
 
 jobs:
   linux-x86_64:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux-x86_64'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -63,6 +74,7 @@ jobs:
           if-no-files-found: error
 
   macos-x86_64:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos-x86_64'
     runs-on: macos-15-intel
     timeout-minutes: 240
     steps:
@@ -96,7 +108,10 @@ jobs:
           python3 .forgejo/scripts/relocate_deps.py deps/build/x86_64/OrcaSlicer_dep
 
       - name: Build
-        run: ./build_release_macos.sh -s -x -j 8 -a x86_64 -t 10.15
+        # CMake 4 no longer passes -isysroot, and then Apple clang searches the host's
+        # /usr/local/include (Homebrew on an Intel Mac) before every -isystem folder: libslic3r got
+        # Homebrew's unprefixed png.h instead of the bundle's. The SDK as sysroot avoids that.
+        run: ./build_release_macos.sh -s -x -j 8 -a x86_64 -t 10.15 -- -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
 
       - name: System preset cache
         run: ./scripts/build_preset_cache.sh -b build/x86_64 build/x86_64/OrcaSlicer/OrcaSlicer.app/Contents/Resources/profiles
@@ -123,6 +138,7 @@ jobs:
         run: rm -rf build deps/build "$OUT"
 
   windows-x64:
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows-x64'
     runs-on: windows-latest
     timeout-minutes: 240
     defaults:

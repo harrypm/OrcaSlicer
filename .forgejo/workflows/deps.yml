@@ -109,7 +109,8 @@ jobs:
         if: steps.have.outputs.skip != 'true'
         run: |
           cmake --version | head -1
-          ./build_release_macos.sh -dx -j 8 -a x86_64 -t 10.15
+          # The SDK as sysroot keeps Apple clang away from the host's /usr/local/include (see build.yml).
+          ./build_release_macos.sh -dx -j 8 -a x86_64 -t 10.15 -- -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
           (cd deps/build/x86_64 && find . -mindepth 1 -maxdepth 1 ! -name OrcaSlicer_dep -exec rm -rf {} +)
 
       - name: Pack and publish
