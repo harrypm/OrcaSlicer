@@ -91,12 +91,17 @@ jobs:
             exit 1
           fi
           echo "$tools/bin" >> "$GITHUB_PATH"
+          # The SDK as sysroot for every compiler call, autotools builds included: without it Apple
+          # clang searches the host's /usr/local/include (Homebrew on an Intel Mac) before -isystem
+          # folders, and dependencies compiled against Homebrew's headers (curl against OpenSSL 4).
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
 
       - name: Bundle name
         run: |
           tree=$(git rev-parse --short=12 HEAD:deps)
           echo "TAG=deps-$tree" >> "$GITHUB_ENV"
-          echo "BUNDLE=OrcaSlicer_deps_macos-x86_64_$tree.tar.gz" >> "$GITHUB_ENV"
+          # _r2: the first macOS bundle (no suffix) was built without the SDK sysroot and is unusable.
+          echo "BUNDLE=OrcaSlicer_deps_macos-x86_64_${tree}_r2.tar.gz" >> "$GITHUB_ENV"
 
       - name: Stop if the bundle exists
         id: have

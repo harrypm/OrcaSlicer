@@ -89,6 +89,10 @@ jobs:
             exit 1
           fi
           echo "$tools/bin" >> "$GITHUB_PATH"
+          # The SDK as sysroot for every compiler call, autotools builds included: without it Apple
+          # clang searches the host's /usr/local/include (Homebrew on an Intel Mac) before -isystem
+          # folders, and dependencies compiled against Homebrew's headers (curl against OpenSSL 4).
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
 
       - name: Names
         run: |
@@ -96,7 +100,8 @@ jobs:
           ver=$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")/\1/p' version.inc)
           if [ "$GITHUB_REF_TYPE" = tag ]; then label=$GITHUB_REF_NAME; else label="v$ver-$(git rev-parse --short HEAD)"; fi
           echo "TREE=$tree" >> "$GITHUB_ENV"
-          echo "BUNDLE=OrcaSlicer_deps_macos-x86_64_$tree.tar.gz" >> "$GITHUB_ENV"
+          # _r2: the first macOS bundle (no suffix) was built without the SDK sysroot and is unusable.
+          echo "BUNDLE=OrcaSlicer_deps_macos-x86_64_${tree}_r2.tar.gz" >> "$GITHUB_ENV"
           echo "OUT=OrcaSlicer-ff5m_macOS_x86_64_$label.dmg" >> "$GITHUB_ENV"
 
       - name: Dependencies (prebuilt bundle)
