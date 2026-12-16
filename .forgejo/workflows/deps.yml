@@ -53,6 +53,9 @@ jobs:
         run: |
           mkdir -p deps/build/destdir
           sudo ./build_linux.sh -ur
+          # Python's optimised (-l clang) build needs llvm-profdata, which GitHub's ubuntu-24.04 image
+          # ships but the local job image lacks.
+          command -v llvm-profdata >/dev/null || sudo apt-get install -y --no-install-recommends llvm
 
       - name: Build dependencies
         if: steps.have.outputs.skip != 'true'
