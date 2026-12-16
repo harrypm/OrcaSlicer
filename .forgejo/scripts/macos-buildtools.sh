@@ -59,6 +59,8 @@ build automake 1.20 $GNU/automake/automake-1.20.tar.xz \
 build libtool 2.6.2 $GNU/libtool/libtool-2.6.2.tar.xz \
     2ef1067c16c97db930fd740cc9bc3d3ba9a583804ae5ac42cc3e8719e49e191e libtool-2.6.2.tar.xz \
     --program-prefix=g
+# autoreconf runs plain `libtoolize`; only `libtool` clashes with Apple's tool.
+ln -sf glibtoolize "$PREFIX/bin/libtoolize"
 build texinfo 7.3 $GNU/texinfo/texinfo-7.3.tar.xz \
     51f74eb0f51cfa9873b85264dfdd5d46e8957ec95b88f0fb762f63d9e164c72e texinfo-7.3.tar.xz
 build pkgconf 3.0.11 https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.11.tar.gz \
