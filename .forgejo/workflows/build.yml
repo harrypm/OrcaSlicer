@@ -1,0 +1,234 @@
+name: Build and release
+
+# Builds OrcaSlicer with the Flashforge 5M Pro changes for Linux x86_64 (AppImage), macOS x86_64
+# (DMG) and Windows x64 (installer + portable zip) from the prebuilt dependency bundles of the
+# pre-release "deps-<tree>" (made by deps.yml; this workflow never compiles dependencies).
+# A tag v*-ff5m* publishes whatever built as a pre-release; a manual run only keeps artifacts.
+#
+# Forgejo reads .forgejo/workflows and then ignores .github/workflows (upstream's CI).
+
+on:
+  push:
+    tags:
+      - 'v*-ff5m*'
+  workflow_dispatch:
+
+env:
+  RELEASE_API: ${{ github.server_url }}/api/v1
+  RELEASE_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      # appimagetool runs without FUSE inside the job container.
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Names
+        run: |
+          tree=$(git rev-parse --short=12 HEAD:deps)
+          ver=$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")/\1/p' version.inc)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then label=$GITHUB_REF_NAME; else label="v$ver-$(git rev-parse --short HEAD)"; fi
+          echo "DEPS_TAG=deps-$tree" >> "$GITHUB_ENV"
+          echo "BUNDLE=OrcaSlicer_deps_linux-x86_64_$tree.tar.gz" >> "$GITHUB_ENV"
+          echo "OUT=OrcaSlicer-ff5m_Linux_x86_64_$label.AppImage" >> "$GITHUB_ENV"
+
+      - name: Dependencies (prebuilt bundle)
+        run: |
+          python3 .forgejo/scripts/release_assets.py fetch "$DEPS_TAG" "$BUNDLE" "$RUNNER_TEMP/$BUNDLE"
+          mkdir -p deps/build
+          tar -C deps/build -xzf "$RUNNER_TEMP/$BUNDLE"
+          rm "$RUNNER_TEMP/$BUNDLE"
+          python3 .forgejo/scripts/relocate_deps.py deps/build/destdir
+
+      - name: System packages
+        run: sudo ./build_linux.sh -ur
+
+      - name: Build and pack the AppImage
+        run: |
+          ./build_linux.sh -isrlLP -j 20
+          ./scripts/check_appimage_libs.sh ./build/package ./build/package/bin/orca-slicer
+          mv build/OrcaSlicer_Linux_V*.AppImage "$OUT"
+          chmod +x "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: ${{ env.OUT }}
+          if-no-files-found: error
+
+  macos-x86_64:
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      # cmake, ninja and friends without Homebrew (see .forgejo/scripts/macos-buildtools.sh).
+      - name: Build tools
+        run: |
+          tools=/Users/runner/hostedtoolcache/orca-buildtools/1/x64
+          if [ ! -x "$tools/bin/cmake" ]; then
+            echo "Build tools missing: run .forgejo/scripts/macos-buildtools.sh on this runner once."
+            exit 1
+          fi
+          echo "$tools/bin" >> "$GITHUB_PATH"
+
+      - name: Names
+        run: |
+          tree=$(git rev-parse --short=12 HEAD:deps)
+          ver=$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")/\1/p' version.inc)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then label=$GITHUB_REF_NAME; else label="v$ver-$(git rev-parse --short HEAD)"; fi
+          echo "DEPS_TAG=deps-$tree" >> "$GITHUB_ENV"
+          echo "BUNDLE=OrcaSlicer_deps_macos-x86_64_$tree.tar.gz" >> "$GITHUB_ENV"
+          echo "OUT=OrcaSlicer-ff5m_macOS_x86_64_$label.dmg" >> "$GITHUB_ENV"
+
+      - name: Dependencies (prebuilt bundle)
+        run: |
+          python3 .forgejo/scripts/release_assets.py fetch "$DEPS_TAG" "$BUNDLE" "$RUNNER_TEMP/$BUNDLE"
+          mkdir -p deps/build
+          tar -C deps/build -xzf "$RUNNER_TEMP/$BUNDLE"
+          rm "$RUNNER_TEMP/$BUNDLE"
+          python3 .forgejo/scripts/relocate_deps.py deps/build/x86_64/OrcaSlicer_dep
+
+      - name: Build
+        run: ./build_release_macos.sh -s -x -j 8 -a x86_64 -t 10.15
+
+      - name: System preset cache
+        run: ./scripts/build_preset_cache.sh -b build/x86_64 build/x86_64/OrcaSlicer/OrcaSlicer.app/Contents/Resources/profiles
+
+      - name: DMG
+        run: |
+          source scripts/retry.sh
+          source scripts/create_dmg.sh
+          dmg_dir=build/x86_64/OrcaSlicer_dmg
+          rm -rf "$dmg_dir"
+          mkdir -p "$dmg_dir"
+          cp -R build/x86_64/OrcaSlicer/OrcaSlicer.app "$dmg_dir/"
+          ln -sfn /Applications "$dmg_dir/Applications"
+          create_dmg "OrcaSlicer" "$dmg_dir" "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-x86_64
+          path: ${{ env.OUT }}
+          if-no-files-found: error
+
+      - name: Free the runner's disk
+        if: always()
+        run: rm -rf build deps/build "$OUT"
+
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NSIS_VERSION: '3.13'
+      NSIS_SHA256: BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8
+    steps:
+      # The slicer build tree, installer and zip take about 15 GB.
+      - name: Disk space
+        run: |
+          $drive = Get-PSDrive (Split-Path -Qualifier $env:GITHUB_WORKSPACE).TrimEnd(':')
+          $free = [math]::Round($drive.Free / 1GB, 1)
+          "$free GB free on $($drive.Name):"
+          if ($free -lt 20) { throw "Only $free GB free on $($drive.Name):, the Windows build needs about 20 GB." }
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Names
+        run: |
+          $tree = (git rev-parse --short=12 HEAD:deps).Trim()
+          $ver = [regex]::Match((Get-Content version.inc -Raw), 'set\(SoftFever_VERSION "(.*?)"\)').Groups[1].Value
+          $label = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$ver-$((git rev-parse --short HEAD).Trim())" }
+          "DEPS_TAG=deps-$tree" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
+          "BUNDLE=OrcaSlicer_deps_windows-x64-msvc_$tree.zip" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
+          "LABEL=$label" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
+
+      - name: Dependencies (prebuilt bundle)
+        run: |
+          $url = "${{ github.server_url }}/$env:REPO/releases/download/$env:DEPS_TAG/$env:BUNDLE"
+          $zip = Join-Path $env:RUNNER_TEMP $env:BUNDLE
+          Invoke-WebRequest -Uri $url -OutFile $zip -Headers @{ Authorization = "token $env:RELEASE_TOKEN" }
+          $deps = Join-Path $env:RUNNER_TEMP 'orca-deps'
+          New-Item -ItemType Directory -Force $deps | Out-Null
+          & 'C:/Program Files/7-Zip/7z.exe' x -y "-o$deps" $zip | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Could not unpack $env:BUNDLE" }
+          Remove-Item $zip
+          if (-not (Test-Path "$deps/OrcaSlicer_dep/usr/local")) { throw "The bundle has no OrcaSlicer_dep/usr/local" }
+          python .forgejo/scripts/relocate_deps.py "$deps/OrcaSlicer_dep"
+          if ($LASTEXITCODE -ne 0) { throw "Could not relocate the bundle" }
+          "DEPS_DIR=$($deps.Replace('\', '/'))" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
+
+      - name: NSIS (pinned)
+        run: |
+          $nsisDir = Join-Path $env:RUNNER_TEMP 'nsis'
+          $zip = Join-Path $env:RUNNER_TEMP "nsis-$env:NSIS_VERSION.zip"
+          curl.exe -fsSL --retry 5 -o $zip "https://downloads.sourceforge.net/project/nsis/NSIS%203/$env:NSIS_VERSION/nsis-$env:NSIS_VERSION.zip"
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:NSIS_SHA256) { throw "NSIS archive does not match its pinned SHA-256" }
+          Expand-Archive $zip $env:RUNNER_TEMP -Force
+          Move-Item (Join-Path $env:RUNNER_TEMP "nsis-$env:NSIS_VERSION") $nsisDir -Force
+          $nsisDir | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
+
+      # cl + Ninja: the same compiler as the dependency bundle.
+      - name: Build
+        run: .\build_win.bat -s -i -x --build-dir build --deps-dir $env:DEPS_DIR
+
+      - name: System preset cache
+        shell: cmd
+        run: scripts\build_preset_cache.bat --prune-source build "resources\profiles" "build\OrcaSlicer\resources\profiles"
+
+      - name: Installer and portable zip
+        working-directory: build
+        run: |
+          cpack -G NSIS
+          if ($LASTEXITCODE -ne 0) { Get-Content _CPack_Packages/*/NSIS/NSISOutput.log -Tail 80; throw 'cpack failed' }
+          $installer = Get-ChildItem OrcaSlicer_Windows_Installer_*.exe | Select-Object -First 1
+          Move-Item $installer.FullName "OrcaSlicer-ff5m_Windows_x64_${env:LABEL}_Setup.exe"
+          & 'C:/Program Files/7-Zip/7z.exe' a -tzip "OrcaSlicer-ff5m_Windows_x64_${env:LABEL}_portable.zip" OrcaSlicer | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'zip failed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: build/OrcaSlicer-ff5m_Windows_x64_*
+          if-no-files-found: error
+
+      - name: Free the runner's disk
+        if: always()
+        run: |
+          Remove-Item -Recurse -Force build, (Join-Path $env:RUNNER_TEMP 'orca-deps'), (Join-Path $env:RUNNER_TEMP 'nsis') -ErrorAction SilentlyContinue
+
+  release:
+    needs: [linux-x86_64, macos-x86_64, windows-x64]
+    if: ${{ !cancelled() && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the pre-release
+        run: |
+          cd dist
+          ls -la
+          if [ -z "$(ls)" ]; then echo "Nothing built, nothing to publish."; exit 1; fi
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+          notes=.forgejo/release-notes/$GITHUB_REF_NAME.md
+          [ -f "$notes" ] || { notes=$RUNNER_TEMP/notes.md; echo "Build of $GITHUB_REF_NAME ($GITHUB_SHA)." > "$notes"; }
+          python3 .forgejo/scripts/release_assets.py ensure "$GITHUB_REF_NAME" "OrcaSlicer $GITHUB_REF_NAME (Flashforge 5M Pro)" --prerelease --target "$GITHUB_SHA" --body-file "$notes"
+          python3 .forgejo/scripts/release_assets.py upload "$GITHUB_REF_NAME" dist/*

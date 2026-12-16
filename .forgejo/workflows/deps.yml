@@ -1,0 +1,119 @@
+name: Dependency bundles
+
+# Builds one platform's prebuilt dependency bundle, once per deps/ tree, and keeps it as an
+# asset of the pre-release "deps-<tree>" in this repository (the first bundles of the planned
+# build-supply store; a copy also goes to the NAS cache). Started by hand only: build.yml never
+# compiles dependencies, it downloads these bundles.
+#
+# The Windows x64 (MSVC) bundle is packed from a local build tree with `build_win.bat -p` and
+# uploaded by hand, because the Windows runner has no room for a dependency build.
+#
+# Forgejo reads .forgejo/workflows and then ignores .github/workflows (upstream's CI), so the
+# upstream workflows never run on these runners from this branch.
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform
+        type: choice
+        options:
+          - linux-x86_64
+          - macos-x86_64
+        default: linux-x86_64
+
+env:
+  RELEASE_API: ${{ github.server_url }}/api/v1
+  RELEASE_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+
+jobs:
+  linux-x86_64:
+    if: inputs.platform == 'linux-x86_64'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bundle name
+        run: |
+          tree=$(git rev-parse --short=12 HEAD:deps)
+          echo "TAG=deps-$tree" >> "$GITHUB_ENV"
+          echo "BUNDLE=OrcaSlicer_deps_linux-x86_64_$tree.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Stop if the bundle exists
+        id: have
+        run: |
+          if python3 .forgejo/scripts/release_assets.py has "$TAG" "$BUNDLE"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: System packages
+        if: steps.have.outputs.skip != 'true'
+        run: |
+          mkdir -p deps/build/destdir
+          sudo ./build_linux.sh -ur
+
+      - name: Build dependencies
+        if: steps.have.outputs.skip != 'true'
+        # -j 20 keeps peak memory inside the runner's 46 GB limit.
+        run: ./build_linux.sh -drlL -j 20
+
+      - name: Pack and publish
+        if: steps.have.outputs.skip != 'true'
+        run: |
+          python3 .forgejo/scripts/relocate_deps.py --mark deps/build/destdir
+          tar -C deps/build -czf "$BUNDLE" destdir
+          sha256sum "$BUNDLE" > "$BUNDLE.sha256"
+          cat "$BUNDLE.sha256"
+          python3 .forgejo/scripts/release_assets.py ensure "$TAG" "Dependency bundles, deps tree ${TAG#deps-}" --prerelease --target "$GITHUB_SHA"
+          python3 .forgejo/scripts/release_assets.py upload "$TAG" "$BUNDLE" "$BUNDLE.sha256"
+
+  macos-x86_64:
+    if: inputs.platform == 'macos-x86_64'
+    runs-on: macos-15-intel
+    timeout-minutes: 600
+    steps:
+      - uses: actions/checkout@v4
+
+      # cmake, ninja, autotools, pkgconf, texinfo, yasm and nasm without Homebrew: installed once
+      # per runner into the tool cache by .forgejo/scripts/macos-buildtools.sh.
+      - name: Build tools
+        run: |
+          tools=/Users/runner/hostedtoolcache/orca-buildtools/1/x64
+          if [ ! -x "$tools/bin/automake" ]; then
+            echo "Build tools missing: run .forgejo/scripts/macos-buildtools.sh on this runner once."
+            exit 1
+          fi
+          echo "$tools/bin" >> "$GITHUB_PATH"
+
+      - name: Bundle name
+        run: |
+          tree=$(git rev-parse --short=12 HEAD:deps)
+          echo "TAG=deps-$tree" >> "$GITHUB_ENV"
+          echo "BUNDLE=OrcaSlicer_deps_macos-x86_64_$tree.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Stop if the bundle exists
+        id: have
+        run: |
+          if python3 .forgejo/scripts/release_assets.py has "$TAG" "$BUNDLE"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build dependencies
+        if: steps.have.outputs.skip != 'true'
+        run: |
+          cmake --version | head -1
+          ./build_release_macos.sh -dx -j 8 -a x86_64 -t 10.15
+          (cd deps/build/x86_64 && find . -mindepth 1 -maxdepth 1 ! -name OrcaSlicer_dep -exec rm -rf {} +)
+
+      - name: Pack and publish
+        if: steps.have.outputs.skip != 'true'
+        run: |
+          python3 .forgejo/scripts/relocate_deps.py --mark deps/build/x86_64/OrcaSlicer_dep
+          tar -C deps/build -czf "$BUNDLE" x86_64/OrcaSlicer_dep
+          shasum -a 256 "$BUNDLE" > "$BUNDLE.sha256"
+          cat "$BUNDLE.sha256"
+          python3 .forgejo/scripts/release_assets.py ensure "$TAG" "Dependency bundles, deps tree ${TAG#deps-}" --prerelease --target "$GITHUB_SHA"
+          python3 .forgejo/scripts/release_assets.py upload "$TAG" "$BUNDLE" "$BUNDLE.sha256"
+          rm -rf deps/build/x86_64 "$BUNDLE"
