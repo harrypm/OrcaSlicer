@@ -62,8 +62,8 @@ jobs:
       - name: Pack and publish
         if: steps.have.outputs.skip != 'true'
         run: |
-          python3 .forgejo/scripts/relocate_deps.py --mark deps/build/destdir
-          tar -C deps/build -czf "$BUNDLE" destdir
+          python3 .forgejo/scripts/relocate_deps.py --mark deps/build/OrcaSlicer_dep
+          tar -C deps/build -czf "$BUNDLE" OrcaSlicer_dep
           sha256sum "$BUNDLE" > "$BUNDLE.sha256"
           cat "$BUNDLE.sha256"
           python3 .forgejo/scripts/release_assets.py ensure "$TAG" "Dependency bundles, deps tree ${TAG#deps-}" --prerelease --target "$GITHUB_SHA"

@@ -43,7 +43,7 @@ jobs:
           mkdir -p deps/build
           tar -C deps/build -xzf "$RUNNER_TEMP/$BUNDLE"
           rm "$RUNNER_TEMP/$BUNDLE"
-          python3 .forgejo/scripts/relocate_deps.py deps/build/destdir
+          python3 .forgejo/scripts/relocate_deps.py deps/build/OrcaSlicer_dep
 
       - name: System packages
         run: sudo ./build_linux.sh -ur
