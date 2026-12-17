@@ -1,6 +1,6 @@
 name: Build and release
 
-# Builds OrcaSlicer with the Flashforge 5M Pro changes for Linux x86_64 (AppImage), macOS x86_64
+# Builds OrcaSlicer with the Flashforge 5M Pro changes for Linux x86_64 (AppImage and .deb), macOS x86_64
 # (DMG) and Windows x64 (installer + portable zip) from the prebuilt dependency bundles in the
 # generic package orcaslicer-deps/<deps tree> (made by deps.yml, also kept in the pre-release
 # "deps-<tree>"; this workflow never compiles dependencies).
@@ -48,6 +48,8 @@ jobs:
           echo "TREE=$tree" >> "$GITHUB_ENV"
           echo "BUNDLE=OrcaSlicer_deps_linux-x86_64_$tree.tar.gz" >> "$GITHUB_ENV"
           echo "OUT=OrcaSlicer-ff5m_Linux_x86_64_$label.AppImage" >> "$GITHUB_ENV"
+          echo "DEB=OrcaSlicer-ff5m_Linux_x86_64_$label.deb" >> "$GITHUB_ENV"
+          echo "LABEL=$label" >> "$GITHUB_ENV"
 
       - name: Dependencies (prebuilt bundle)
         run: |
@@ -67,10 +69,19 @@ jobs:
           mv build/OrcaSlicer_Linux_V*.AppImage "$OUT"
           chmod +x "$OUT"
 
+      # The same files as the AppImage, as a .deb for Ubuntu 24.04 and newer (dependencies from dpkg-shlibdeps).
+      - name: Debian package
+        run: |
+          command -v dpkg-shlibdeps >/dev/null || sudo apt-get install -y --no-install-recommends dpkg-dev
+          bash .forgejo/scripts/make_deb.sh "$OUT" "$LABEL" "$DEB"
+          dpkg-deb --info "$DEB"
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64
-          path: ${{ env.OUT }}
+          path: |
+            ${{ env.OUT }}
+            ${{ env.DEB }}
           if-no-files-found: error
 
   macos-x86_64:
