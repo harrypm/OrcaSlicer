@@ -89,7 +89,16 @@
 			<div data-i18n="recent">Recent</div>
 			<div class="NavArrow icon16"></div>
 		</div>
-		<div menu="orca_cloud" class="BtnItem" onClick="GotoCloud()">
+		<!-- Print Cloud: the user's own server (Preferences > Online > Cloud Config) -->
+		<div menu="print_cloud" id="PrintCloudBtn" class="BtnItem" onClick="GotoPrintCloud()" title="Set up Print Cloud in Preferences > Online > Cloud Config">
+			<div class="PrintCloudLabel">
+				<span id="PrintCloudDot" class="PrintCloudDot" aria-hidden="true"></span>
+				<span id="PrintCloudName">Print Cloud</span>
+				<span id="PrintCloudSetup" class="PrintCloudSetup">Set up</span>
+			</div>
+			<div class="NavArrow icon16"></div>
+		</div>
+		<div menu="orca_cloud" id="OrcaCloudBtn" class="BtnItem" onClick="GotoCloud()">
 			<div>OrcaCloud</div>
 			<div class="NavArrow icon16"></div>
 		</div>

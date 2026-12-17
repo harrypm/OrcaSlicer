@@ -532,6 +532,23 @@ std::vector<Preference> build_table()
                   "enable this option.\n\nNote: When Stealth Mode is enabled, your user profiles will not be backed up to Orca Cloud.")});
     t.checkbox("hide_login_side_panel", L("Hide login side panel"), {L("Hide the login side panel on the home page.")});
 
+    //// ONLINE > Cloud Config
+    // Print Cloud is the user's own server (FlashForgeWebUI, OctoPrint or any other web page), opened in a pane of
+    // the Home page; Orca Cloud and Bambu Cloud stay off the Home page until the checkbox asks for them.
+    t.section(kOnline, L("Cloud Config"));
+    Preference& print_cloud_name = t.text("print_cloud_name", L("Print Cloud name"),
+                                          {L("The name the Home page shows for your own server.")});
+    print_cloud_name.own_row  = true; // a free text field
+    print_cloud_name.fallback = "Print Cloud";
+    Preference& print_cloud_url = t.text("print_cloud_url", L("Print Cloud address"),
+                                         {L("The web address of your own server, for example http://192.168.1.20:3000."),
+                                          L("The Home page lists it as Print Cloud, shows whether it answers, and opens it inside OrcaSlicer."),
+                                          L("Empty: Print Cloud asks you to set it up here.")});
+    print_cloud_url.own_row = true; // a free text field
+    t.checkbox("show_cloud_accounts", L("Show Orca Cloud and Bambu Cloud"),
+               {L("Shows the Orca Cloud account, the OrcaCloud page and the Bambu Cloud section on the Home page."),
+                L("Off: they are hidden, and OrcaSlicer does not ask for the Bambu network plug-in by itself.")});
+
     //// ONLINE > Update & sync
     t.section(kOnline, L("Update & sync"));
     t.checkbox("check_stable_update_only", L("Check for stable updates only"));
@@ -825,7 +842,8 @@ void apply_preference(const std::string& key)
     } else if (key == "use_12h_time_format") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendRecentList(-1);
-    } else if (key == "hide_login_side_panel") {
+    } else if (key == "hide_login_side_panel" || key == "show_cloud_accounts" || key == "print_cloud_name" ||
+               key == "print_cloud_url") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
     } else if (key == "preview_translucent_filaments") {

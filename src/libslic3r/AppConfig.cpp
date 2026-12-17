@@ -501,6 +501,10 @@ void AppConfig::set_defaults()
     if (get("hide_login_side_panel").empty()) {
         set_bool("hide_login_side_panel", false);
     }
+    // Preferences > Online > Cloud Config: Orca Cloud and Bambu Cloud stay off the homepage until asked for.
+    if (get("show_cloud_accounts").empty()) {
+        set_bool("show_cloud_accounts", false);
+    }
     if (get("allow_abnormal_storage").empty()) {
         set_bool("allow_abnormal_storage", false);
     }

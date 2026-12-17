@@ -282,11 +282,10 @@ std::string Flashforge::get_print_host_webui(DynamicPrintConfig *config)
     if (config == nullptr)
         return {};
 
-    // Explicit Device UI override (camera URL, external bridge, etc.) wins.
-    std::string override_url = config->opt_string("print_host_webui");
-    if (!override_url.empty())
-        return override_url;
-
+    // The Device tab is always the built-in dashboard: camera, controls and print log. Device UI
+    // (print_host_webui) is not used for Flashforge: a camera URL kept there from older versions used
+    // to replace the whole tab with the bare stream. A page on the user's own server goes in
+    // Preferences > Online > Cloud Config > Print Cloud instead.
     const std::string host = config->opt_string("print_host");
     if (host.empty())
         return {};

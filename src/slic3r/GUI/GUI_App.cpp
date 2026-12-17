@@ -365,6 +365,15 @@ static std::shared_ptr<OrcaCloudServiceAgent> get_orca_cloud_agent(NetworkAgent*
     return agent ? std::dynamic_pointer_cast<OrcaCloudServiceAgent>(agent->get_cloud_agent()) : nullptr;
 }
 
+// The Bambu network plug-in dialog is offered by itself (at start, or for an update) only where Bambu
+// Cloud is in use: shown with Preferences > Online > Cloud Config > "Show Orca Cloud and Bambu Cloud"
+// and enabled there. Otherwise a missing or outdated plug-in is only logged; it can still be installed
+// from Preferences > Online.
+static bool bambu_cloud_in_use(const AppConfig* config)
+{
+    return config != nullptr && config->get_bool("show_cloud_accounts") && config->has_cloud_provider(BBL_CLOUD_PROVIDER);
+}
+
 // Full {web} page URL for a same-site OrcaCloud path, or empty when it cannot be built. An already
 // open cloud pane is navigated straight to it, without re-running the session handoff.
 static wxString cloud_page_url(NetworkAgent* agent, const std::string& path)
@@ -1119,7 +1128,10 @@ void GUI_App::post_init()
 
     m_show_gcode_window = app_config->get_bool("show_gcode_window");
     if (m_networking_need_update) {
-        show_network_plugin_download_dialog(false);
+        if (bambu_cloud_in_use(app_config))
+            show_network_plugin_download_dialog(false);
+        else
+            BOOST_LOG_TRIVIAL(info) << "Bambu network plug-in missing or incompatible; not asking, Bambu Cloud is not in use";
     }
 
     // Start preset sync after project opened, otherwise we could have preset change during project opening which could cause crash 
@@ -4384,7 +4396,8 @@ bool GUI_App::on_init_network(bool try_backup)
         if (has_network_update_available()) {
             std::string latest = get_latest_network_version();
 
-            bool should_prompt = !app_config->is_network_update_prompt_disabled()
+            bool should_prompt = bambu_cloud_in_use(app_config)
+                && !app_config->is_network_update_prompt_disabled()
                 && !app_config->is_network_version_skipped(latest)
                 && !app_config->should_remind_network_update_later();
 
@@ -5776,6 +5789,28 @@ std::string GUI_App::handle_web_request(std::string cmd)
                     if (WebViewPanel* home = WebViewPanel::if_built())
                         home->set_cloud_mode(false);
                 });
+            }
+            // Print Cloud: the user's own server (Preferences > Online > Cloud Config), in a pane of its own.
+            else if (command_str.compare("homepage_open_print_cloud") == 0) {
+                CallAfter([]() {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->set_print_cloud_mode(true);
+                });
+            }
+            else if (command_str.compare("homepage_close_print_cloud") == 0) {
+                CallAfter([]() {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->set_print_cloud_mode(false);
+                });
+            }
+            else if (command_str.compare("homepage_print_cloud_check") == 0) {
+                CallAfter([]() {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->check_print_cloud();
+                });
+            }
+            else if (command_str.compare("homepage_print_cloud_setup") == 0) {
+                CallAfter([this]() { open_preferences(PreferencesTab::Online, "print_cloud_url"); });
             }
             else if (command_str.compare("get_recent_projects") == 0) {
                 if (mainframe) {
