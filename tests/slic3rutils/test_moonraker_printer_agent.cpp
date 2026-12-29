@@ -4046,11 +4046,20 @@ TEST_CASE("The Device tab switches the light and the report shows it", "[Moonrak
     CHECK(light(7, "on") == BAMBU_NETWORK_ERR_INVALID_RESULT);
     CHECK(printer.script() == off);
 
-    // Turned on at the printer, it can be turned off here
-    Access::report(agent, "printer", {{object, {{"value", 1.0}}}});
-    CHECK(light("chamber_light", "on") == BAMBU_NETWORK_SUCCESS); // Already on
-    CHECK(printer.script() == off);
+    // Once Klipper reports the light, it is as Klipper says, whatever was sent
+    const auto report = [&, &object = object](double level) {
+        const nlohmann::json reading = object.rfind("led ", 0) == 0 ? nlohmann::json{{"color_data", {{level, level, level, level}}}} :
+                                                                      nlohmann::json{{"value", level}};
+        Access::report(agent, "printer", {{object, reading}});
+    };
+    report(1.0);
+    CHECK(shows("on"));
+    CHECK(light("chamber_light", "on") == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script(on));
     CHECK(light("chamber_light", "off") == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script(off));
+    CHECK(shows("on"));
+    report(0.0);
     CHECK(shows("off"));
 }
 
@@ -4597,27 +4606,34 @@ TEST_CASE("A toolhead switch the printer answers after the agent left it changes
 
     SECTION("Another printer's selector is not locked by the switch, nor told the switch failed")
     {
+        // Shared, as an answer can come after this section has ended
+        struct Counts
+        {
+            std::atomic<int> reports{0}, answers{0};
+        };
+        const auto       counts = std::make_shared<Counts>();
         ToolchangerAgent agent(printer);
-        std::atomic<int> reports{0}, answers{0};
-        agent.set_on_local_message_fn([&](std::string dev_id, std::string message) {
+        agent.set_on_local_message_fn([counts](std::string dev_id, std::string message) {
             const nlohmann::json print = nlohmann::json::parse(message).value("print", nlohmann::json::object());
             if (dev_id == "printer" && print.value("command", "") == "select_extruder")
-                ++answers;
+                ++counts->answers;
             else
-                ++reports;
+                ++counts->reports;
         });
         CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
         REQUIRE(printer.wait_for_http_requests(1));
         CHECK(agent.tool_select_tracker.next_state() == ES_SWITCHING);
-        const int reported = reports.load();
+        const int reported = counts->reports.load();
 
         agent.disconnect_printer();
         CHECK(agent.tool_select_tracker.next_state() == ES_IDLE);
         answer();
         CHECK(agent.tool_select_tracker.next_state() == ES_IDLE);
-        CHECK(reports.load() == reported);
+        CHECK(counts->reports.load() == reported);
         // The command itself is still answered, to the printer it was for
-        CHECK(answers.load() == 1);
+        for (int i = 0; i < 200 && counts->answers.load() == 0; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        CHECK(counts->answers.load() == 1);
     }
     SECTION("The answer can come after the agent is gone")
     {
