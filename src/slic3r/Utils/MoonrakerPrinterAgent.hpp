@@ -171,8 +171,6 @@ public:
     // flip_vertical and rotation give the orientation. A webcam without a name has an empty one, for the Device tab to
     // number; one without a uid is known by its name, or by its position when it has neither.
     static std::vector<CameraInfo> parse_webcams(const nlohmann::json& webcams, const std::string& base_url);
-    // The most toolheads the status report lists
-    static constexpr int MAX_TOOLHEADS = DevAgentToolheads::MAX_TOOLHEADS;
     // The URL of the largest thumbnail in a /server/files/metadata answer for a file in the gcodes root, or empty
     static std::string thumbnail_url(const nlohmann::json& metadata, const std::string& base_url, const std::string& filename);
     // Whether the agent takes this command ("print.set_fan") at all, whatever the printer has.
@@ -328,9 +326,6 @@ protected:
     // A printer that accepts uploads without implementing the directory listing cannot
     // report free space, and must not be published as having no storage at all.
     virtual bool queries_free_space() const { return true; }
-    // The Klipper object (full name) the Device tab switches as the chamber light: an LED ("led chamber") or an output
-    // pin ("output_pin caselight"); empty for none
-    virtual std::string chamber_light() const { return {}; }
     // The printer's cameras, read once per connection; an override must give up once `cancelled` returns true
     virtual std::vector<CameraInfo> fetch_cameras(const std::string&           base_url,
                                                   const std::string&           api_key,
