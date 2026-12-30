@@ -20,6 +20,7 @@ on:
         options:
           - linux-x86_64
           - macos-x86_64
+          - macos-arm64
         default: linux-x86_64
 
 env:
@@ -136,3 +137,67 @@ jobs:
           python3 .forgejo/scripts/release_assets.py pkg-upload orcaslicer-deps "${TAG#deps-}" "$BUNDLE" "$BUNDLE.sha256" ||
             echo "::warning::$BUNDLE is in the release but not in package orcaslicer-deps/${TAG#deps-}: copy it there before build.yml runs."
           rm -rf deps/build/x86_64 "$BUNDLE"
+
+  # Apple Silicon, built natively on the M1 runner (an Intel Mac cannot run the arm64 binaries that
+  # Python's optimised build and the preset cache need).
+  macos-arm64:
+    if: inputs.platform == 'macos-arm64'
+    runs-on: macos-15
+    timeout-minutes: 600
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build tools
+        run: |
+          tools=/Users/runner/hostedtoolcache/orca-buildtools/1/arm64
+          if [ ! -x "$tools/bin/automake" ] || [ ! -x "$tools/bin/cmake" ]; then
+            # First run on this Mac: build them into the tool cache (no Homebrew, no sudo).
+            PREFIX="$tools" bash .forgejo/scripts/macos-buildtools.sh
+          fi
+          echo "$tools/bin" >> "$GITHUB_PATH"
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+
+      - name: Free disk
+        run: |
+          df -h .
+          free_gb=$(df -g . | awk 'NR==2 {print $4}')
+          if [ "$free_gb" -lt 20 ]; then
+            echo "::error::Only ${free_gb} GB free on this Mac; the arm64 dependency build needs about 20 GB."
+            exit 1
+          fi
+
+      - name: Bundle name
+        run: |
+          tree=$(git rev-parse --short=12 HEAD:deps)
+          echo "TAG=deps-$tree" >> "$GITHUB_ENV"
+          echo "BUNDLE=OrcaSlicer_deps_macos-arm64_${tree}.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Stop if the bundle exists
+        id: have
+        run: |
+          if python3 .forgejo/scripts/release_assets.py has "$TAG" "$BUNDLE"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build dependencies
+        if: steps.have.outputs.skip != 'true'
+        run: |
+          cmake --version | head -1
+          ./build_release_macos.sh -dx -j 8 -a arm64 -t 10.15 -- -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          (cd deps/build/arm64 && find . -mindepth 1 -maxdepth 1 ! -name OrcaSlicer_dep -exec rm -rf {} +)
+
+      - name: Pack and publish
+        if: steps.have.outputs.skip != 'true'
+        run: |
+          python3 .forgejo/scripts/relocate_deps.py --mark deps/build/arm64/OrcaSlicer_dep
+          tar -C deps/build -czf "$BUNDLE" arm64/OrcaSlicer_dep
+          shasum -a 256 "$BUNDLE" > "$BUNDLE.sha256"
+          cat "$BUNDLE.sha256"
+          python3 .forgejo/scripts/release_assets.py ensure "$TAG" "Dependency bundles, deps tree ${TAG#deps-}" --prerelease --target "$GITHUB_SHA"
+          python3 .forgejo/scripts/release_assets.py upload "$TAG" "$BUNDLE" "$BUNDLE.sha256"
+          python3 .forgejo/scripts/release_assets.py pkg-upload orcaslicer-deps "${TAG#deps-}" "$BUNDLE" "$BUNDLE.sha256" ||
+            echo "::warning::$BUNDLE is in the release but not in package orcaslicer-deps/${TAG#deps-}: copy it there before build.yml runs."
+
+      - name: Free the runner's disk
+        if: always()
+        run: rm -rf deps/build/arm64 OrcaSlicer_deps_macos-arm64_*

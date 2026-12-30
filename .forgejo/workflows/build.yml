@@ -5,6 +5,8 @@ name: Build and release
 # generic package orcaslicer-deps/<deps tree> (made by deps.yml, also kept in the pre-release
 # "deps-<tree>"; this workflow never compiles dependencies).
 # A tag v*-ff5m* publishes whatever built as a pre-release; a manual run only keeps artifacts.
+# macOS arm64 needs the M1 runner, which is often asleep, so it only runs when picked by hand
+# ("macos-arm64"); its DMG is then added to the release.
 #
 # Forgejo reads .forgejo/workflows and then ignores .github/workflows (upstream's CI).
 
@@ -21,8 +23,13 @@ on:
           - all
           - linux-x86_64
           - macos-x86_64
+          - macos-arm64
           - windows-x64
         default: all
+      label:
+        description: Version label for the file names, for example v2.6.0-dev-ff5m.2 (empty = version + commit)
+        type: string
+        default: ''
 
 env:
   RELEASE_API: ${{ github.server_url }}/api/v1
@@ -146,6 +153,76 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macos-x86_64
+          path: ${{ env.OUT }}
+          if-no-files-found: error
+
+      - name: Free the runner's disk
+        if: always()
+        run: rm -rf build deps/build "$OUT"
+
+  macos-arm64:
+    if: github.event_name == 'workflow_dispatch' && inputs.platform == 'macos-arm64'
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build tools
+        run: |
+          tools=/Users/runner/hostedtoolcache/orca-buildtools/1/arm64
+          if [ ! -x "$tools/bin/automake" ] || [ ! -x "$tools/bin/cmake" ]; then
+            PREFIX="$tools" bash .forgejo/scripts/macos-buildtools.sh
+          fi
+          echo "$tools/bin" >> "$GITHUB_PATH"
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+
+      - name: Free disk
+        run: |
+          df -h .
+          free_gb=$(df -g . | awk 'NR==2 {print $4}')
+          if [ "$free_gb" -lt 12 ]; then
+            echo "::error::Only ${free_gb} GB free on this Mac; the arm64 app build needs about 12 GB."
+            exit 1
+          fi
+
+      - name: Names
+        run: |
+          tree=$(git rev-parse --short=12 HEAD:deps)
+          ver=$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")/\1/p' version.inc)
+          label="${{ inputs.label }}"
+          [ -n "$label" ] || label="v$ver-$(git rev-parse --short HEAD)"
+          echo "TREE=$tree" >> "$GITHUB_ENV"
+          echo "BUNDLE=OrcaSlicer_deps_macos-arm64_${tree}.tar.gz" >> "$GITHUB_ENV"
+          echo "OUT=OrcaSlicer-ff5m_macOS_arm64_$label.dmg" >> "$GITHUB_ENV"
+
+      - name: Dependencies (prebuilt bundle)
+        run: |
+          python3 .forgejo/scripts/release_assets.py pkg-fetch orcaslicer-deps "$TREE" "$BUNDLE" "$RUNNER_TEMP/$BUNDLE"
+          mkdir -p deps/build
+          tar -C deps/build -xzf "$RUNNER_TEMP/$BUNDLE"
+          rm "$RUNNER_TEMP/$BUNDLE"
+          python3 .forgejo/scripts/relocate_deps.py deps/build/arm64/OrcaSlicer_dep
+
+      - name: Build
+        run: ./build_release_macos.sh -s -x -j 8 -a arm64 -t 10.15 -- -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
+
+      - name: System preset cache
+        run: ./scripts/build_preset_cache.sh -b build/arm64 build/arm64/OrcaSlicer/OrcaSlicer.app/Contents/Resources/profiles
+
+      - name: DMG
+        run: |
+          source scripts/retry.sh
+          source scripts/create_dmg.sh
+          dmg_dir=build/arm64/OrcaSlicer_dmg
+          rm -rf "$dmg_dir"
+          mkdir -p "$dmg_dir"
+          cp -R build/arm64/OrcaSlicer/OrcaSlicer.app "$dmg_dir/"
+          ln -sfn /Applications "$dmg_dir/Applications"
+          create_dmg "OrcaSlicer" "$dmg_dir" "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
           path: ${{ env.OUT }}
           if-no-files-found: error
 
