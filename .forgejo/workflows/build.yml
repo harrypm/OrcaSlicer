@@ -116,7 +116,12 @@ jobs:
         run: |
           tree=$(git rev-parse --short=12 HEAD:deps)
           ver=$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")/\1/p' version.inc)
-          if [ "$GITHUB_REF_TYPE" = tag ]; then label=$GITHUB_REF_NAME; else label="v$ver-$(git rev-parse --short HEAD)"; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            label=$GITHUB_REF_NAME
+          else
+            label="${{ inputs.label }}"
+            [ -n "$label" ] || label="v$ver-$(git rev-parse --short HEAD)"
+          fi
           echo "TREE=$tree" >> "$GITHUB_ENV"
           # _r2: the first macOS bundle (no suffix) was built without the SDK sysroot and is unusable.
           echo "BUNDLE=OrcaSlicer_deps_macos-x86_64_${tree}_r2.tar.gz" >> "$GITHUB_ENV"
@@ -147,6 +152,8 @@ jobs:
           rm -rf "$dmg_dir"
           mkdir -p "$dmg_dir"
           cp -R build/x86_64/OrcaSlicer/OrcaSlicer.app "$dmg_dir/"
+          # A complete ad-hoc signature, or macOS 15+ blocks printer connections (Local Network privacy).
+          bash .forgejo/scripts/macos-adhoc-sign.sh "$dmg_dir/OrcaSlicer.app"
           ln -sfn /Applications "$dmg_dir/Applications"
           create_dmg "OrcaSlicer" "$dmg_dir" "$OUT"
 
@@ -217,6 +224,8 @@ jobs:
           rm -rf "$dmg_dir"
           mkdir -p "$dmg_dir"
           cp -R build/arm64/OrcaSlicer/OrcaSlicer.app "$dmg_dir/"
+          # A complete ad-hoc signature, or macOS 15+ blocks printer connections (Local Network privacy).
+          bash .forgejo/scripts/macos-adhoc-sign.sh "$dmg_dir/OrcaSlicer.app"
           ln -sfn /Applications "$dmg_dir/Applications"
           create_dmg "OrcaSlicer" "$dmg_dir" "$OUT"
 
